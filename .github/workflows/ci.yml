@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: End-to-end
+        run: bash tests/e2e.sh
+
+  macos-smoke:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Show Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+
+      - name: Build zeromac
+        run: go build -o zeromac .
+
+      - name: Scaffold SmokeApp
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/SmokeApp"
+          mkdir -p "$WORK"
+          ./zeromac --dir "$WORK" init SmokeApp --bundle-id com.example.smokeapp
+          test -f "$WORK/project.yml"
+          test -f "$WORK/Sources/SmokeAppApp.swift"
+          test -f "$WORK/Sources/ContentView.swift"
+          test -f "$WORK/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+          test -f "$WORK/Resources/Assets.xcassets/Contents.json"
+          echo "SMOKE_DIR=$WORK" >> "$GITHUB_ENV"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          set -euo pipefail
+          cd "$SMOKE_DIR"
+          xcodegen --version
+          xcodegen generate
+          test -d SmokeApp.xcodeproj
+          test -f Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' Info.plist | grep -qx SmokeApp
+          ls -la
+          ls -la Resources/Assets.xcassets/AppIcon.appiconset
+
+      - name: Build generated SwiftUI app with Xcode
+        run: |
+          set -euo pipefail
+          cd "$SMOKE_DIR"
+          DERIVED="$SMOKE_DIR/DerivedData"
+          xcodebuild \
+            -project SmokeApp.xcodeproj \
+            -scheme SmokeApp \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$DERIVED" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+          APP="$DERIVED/Build/Products/Debug-iphonesimulator/SmokeApp.app"
+          test -d "$APP"
+          echo "Built $APP"
+          ls -la "$APP"
+          test -f "$APP/Info.plist"
+          test -f "$APP/SmokeApp" || test -f "$APP/Contents/MacOS/SmokeApp"
+          # Asset catalog compilation produces Assets.car for a valid AppIcon set.
+          test -f "$APP/Assets.car"

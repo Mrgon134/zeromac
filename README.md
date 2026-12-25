@@ -1,10 +1,12 @@
 # zeromac
 
+[![CI](https://github.com/Mrgon134/zeromac/actions/workflows/ci.yml/badge.svg)](https://github.com/Mrgon134/zeromac/actions/workflows/ci.yml)
+
 Build, sign and ship native Swift/SwiftUI iOS apps to TestFlight and App Store Connect from Windows or Linux, without owning a Mac.
 
 zeromac is a single Go binary. It scaffolds a SwiftUI project, creates Apple distribution signing assets with native Go crypto (no Keychain, no OpenSSL), stores them as encrypted GitHub Actions secrets, and drives a GitHub-hosted macOS runner that compiles, signs and uploads the app. Compiler errors come back to your terminal as structured diagnostics, which suits both developers and AI coding agents.
 
-> Status: v0.1.0 MVP. The CLI, crypto, App Store Connect API client and GitHub API client are covered by automated tests against mock servers. The generated GitHub Actions workflow has been checked with actionlint and bash syntax checks, but has **not yet been run on a real macOS runner or against a real Apple Developer account**. Treat the first real ship as a validation run.
+> Status: v0.1.0 MVP. The CLI, crypto, App Store Connect API client and GitHub API client are covered by automated tests against mock servers. CI compiles a freshly scaffolded SwiftUI project with XcodeGen and `xcodebuild` on a GitHub-hosted `macos-15` runner. Signing, archive upload and TestFlight have **not yet been run against a real Apple Developer account**. Treat the first real ship as a validation run.
 
 ## How it works
 
@@ -40,21 +42,47 @@ zeromac is a single Go binary. It scaffolds a SwiftUI project, creates Apple dis
 
 ## Install
 
-Build from source (the module declares Go 1.27):
+The installers download the latest GitHub Release, verify the SHA-256 checksum, and put `zeromac` on your machine. They need a published release.
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Mrgon134/zeromac/main/scripts/install.ps1 | iex
+```
+
+Linux / macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Mrgon134/zeromac/main/scripts/install.sh | sh
+```
+
+The Unix installer writes `~/.local/bin/zeromac`, or `/usr/local/bin/zeromac` when that directory is writable. Set `ZEROMAC_INSTALL_DIR` to override the destination. The Windows installer writes `%LOCALAPPDATA%\zeromac\bin\zeromac.exe` and adds that folder to your user `PATH` if needed.
+
+Release assets:
+
+| Target | File |
+| --- | --- |
+| windows/amd64 | zeromac-windows-amd64.exe |
+| linux/amd64 | zeromac-linux-amd64 |
+| linux/arm64 | zeromac-linux-arm64 |
+| darwin/arm64 | zeromac-darwin-arm64 |
+| darwin/amd64 | zeromac-darwin-amd64 |
+
+Each release also publishes `checksums.txt`.
+
+With Go 1.27 or later:
+
+```bash
+go install github.com/Mrgon134/zeromac@latest
+```
+
+Build from source:
 
 ```bash
 git clone https://github.com/Mrgon134/zeromac
 cd zeromac
 go build -o zeromac .
 ```
-
-Cross-compiled binaries (CGO disabled, stripped with -ldflags "-s -w", Go 1.27.3):
-
-| Target | File | Size |
-| --- | --- | --- |
-| windows/amd64 | dist/zeromac-windows-amd64.exe | 8,610,816 bytes (8.2 MiB) |
-| linux/amd64 | dist/zeromac-linux-amd64 | 8,380,576 bytes (8.0 MiB) |
-| darwin/arm64 | dist/zeromac-darwin-arm64 | 7,867,426 bytes (7.5 MiB) |
 
 ## Quick start
 
@@ -91,7 +119,7 @@ Global flags, accepted anywhere on the command line:
 | --json | Structured JSON on stdout, for scripts and AI coding agents |
 | --dir <path> | Project root (default .) |
 | -h, --help | Help, or help for a command |
-| -v, --version | Prints zeromac 0.1.0 |
+| -v, --version | Prints `zeromac` and the version (`0.1.0` for source builds; tagged releases inject the tag without the `v` prefix) |
 
 ### zeromac init <AppName> [--bundle-id com.example.app] [--team-id TEAMID] [--min-ios 17.0] [--force]
 
@@ -181,7 +209,7 @@ Every command supports --json. Errors are reported as {"ok": false, "error": "..
 `zeromac` is 100% open source (MIT). Planned next milestones:
 
 - **Windows Desktop App (GUI):** A native desktop app wrapping the same Go core engine (`init`, `signing setup`, `build`, `ship`, live compiler diagnostics, and TestFlight status) so Windows builders who prefer a visual flow can ship without touching the terminal.
-- **Live macOS runner validation:** End-to-end verification of `xcodebuild -exportArchive` upload and `.p12` Keychain import on `macos-15`.
+- **Live macOS runner validation:** End-to-end verification of `xcodebuild -exportArchive` upload and `.p12` Keychain import on `macos-15`. CI already compiles the scaffolded Simulator build on `macos-15`.
 - **App Store Review submission:** Optional command to attach release notes and submit a processed TestFlight build for App Store review via App Store Connect API.
 - **Existing project import:** Support for importing existing SwiftPM / XcodeGen iOS projects without re-scaffolding.
 
@@ -189,16 +217,20 @@ Every command supports --json. Errors are reported as {"ok": false, "error": "..
 
 ```bash
 go vet ./...
-go test -race ./...
-tests/e2e.sh
+go test -race -count=1 ./...
+bash tests/e2e.sh
+bash -n scripts/install.sh
 ```
+
+GitHub Actions runs the same vet, race tests and e2e script on Ubuntu, then scaffolds `SmokeApp` and builds it with real Xcode on `macos-15`. Tagging `v*` publishes stripped `CGO_ENABLED=0` binaries and `checksums.txt` to GitHub Releases.
 
 Verified on 2026-12-25 with Go 1.27.3 on linux/amd64:
 
 - go vet ./...: no findings
-- go test -race -count=1 ./...: 34 tests passed, 0 failed
-- tests/e2e.sh against dist/zeromac-linux-amd64: 13 checks passed
-- actionlint on the generated workflow: no findings; `bash -n` on every workflow step: ok
+- go test -race -count=1 ./...: all packages passed
+- tests/e2e.sh: 13 checks passed
+- `bash -n scripts/install.sh`: ok
+- actionlint on `.github/workflows/ci.yml`, `.github/workflows/release.yml` and the generated app workflow: no findings
 
 ## License
 

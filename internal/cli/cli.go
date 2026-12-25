@@ -10,8 +10,11 @@ import (
 	"strings"
 )
 
-// Version is the zeromac release version.
-const Version = "0.1.0"
+// Version is the zeromac release version. Tagged release builds override it at
+// link time:
+//
+//	-ldflags "-X github.com/Mrgon134/zeromac/internal/cli.Version=0.1.0"
+var Version = "0.1.0"
 
 // Exit codes.
 const (

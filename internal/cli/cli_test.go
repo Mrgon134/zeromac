@@ -8,11 +8,11 @@ import (
 
 func TestVersionAndHelp(t *testing.T) {
 	r := runCLI("", "--version")
-	if r.code != 0 || strings.TrimSpace(r.stdout) != "zeromac 0.1.0" {
+	if r.code != 0 || strings.TrimSpace(r.stdout) != "zeromac "+Version {
 		t.Fatalf("version: %d %q", r.code, r.stdout)
 	}
 	r = runCLI("", "-v", "--json")
-	if m := decodeJSON(t, r.stdout); m["version"] != "0.1.0" {
+	if m := decodeJSON(t, r.stdout); m["version"] != Version {
 		t.Fatalf("json version: %s", r.stdout)
 	}
 	r = runCLI("", "--help")

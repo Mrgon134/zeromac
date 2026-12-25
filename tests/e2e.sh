@@ -25,10 +25,11 @@ export ZEROMAC_GITHUB_API_URL="http://127.0.0.1:1"
 
 echo "binary: $BIN"
 
-[ "$("$BIN" --version)" = "zeromac 0.1.0" ] || fail "--version output"
-ok "--version prints 'zeromac 0.1.0'"
+VERSION_OUT="$("$BIN" --version)"
+echo "$VERSION_OUT" | grep -Eq '^zeromac [^[:space:]]+$' || fail "--version output: $VERSION_OUT"
+ok "--version prints 'zeromac <version>' ($VERSION_OUT)"
 
-"$BIN" --json --version | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="0.1.0" and d["ok"] is True'
+"$BIN" --json --version | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is True and isinstance(d["version"], str) and d["version"]'
 ok "--json --version is valid JSON"
 
 "$BIN" --help | grep -q "signing setup" || fail "--help missing commands"
