@@ -1,0 +1,15 @@
+# Build output
+/dist/
+/zeromac
+/zeromac.exe
+
+# Signing material and local state
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+.zeromac/
+
+# OS
+.DS_Store
+Thumbs.db
