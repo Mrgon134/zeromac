@@ -11,6 +11,7 @@ import (
 
 	"github.com/Mrgon134/zeromac/internal/asc"
 	"github.com/Mrgon134/zeromac/internal/config"
+	"github.com/Mrgon134/zeromac/internal/entitlements"
 	"github.com/Mrgon134/zeromac/internal/gh"
 	"github.com/Mrgon134/zeromac/internal/signing"
 )
@@ -112,6 +113,13 @@ func (a *app) cmdSigningSetup(args []string) error {
 			"private_key_path": keyFile, "csr_path": csrFile,
 			"note": "dry run: no App Store Connect or GitHub changes were made",
 		}
+		if cfg.Capabilities.Enabled() {
+			plist, _ := entitlements.Generate(cfg.Capabilities)
+			res["capabilities"] = cfg.Capabilities.Types()
+			res["entitlements_path"] = entitlements.RelPath(cfg.AppName)
+			res["entitlements_written"] = false
+			res["entitlements_preview"] = string(plist)
+		}
 		if a.g.JSON {
 			a.emit(res)
 			return nil
@@ -119,6 +127,10 @@ func (a *app) cmdSigningSetup(args []string) error {
 		fmt.Fprintf(a.stdout, "Dry run OK for %s (%s)\n", cfg.AppName, cfg.BundleID)
 		fmt.Fprintf(a.stdout, "  + RSA-%d private key: %s\n  + CSR (signature verified): %s\n", rsaKey.N.BitLen(), keyFile, csrFile)
 		fmt.Fprintf(a.stdout, "  + ES256 JWT signed with key %s and verified\n", creds.KeyID)
+		if cfg.Capabilities.Enabled() {
+			fmt.Fprintf(a.stdout, "  + would enable capabilities: %s\n", strings.Join(cfg.Capabilities.Types(), ", "))
+			fmt.Fprintf(a.stdout, "  + would write %s (skipped under --dry-run)\n", entitlements.RelPath(cfg.AppName))
+		}
 		fmt.Fprintln(a.stdout, "No App Store Connect or GitHub changes were made.")
 		return nil
 	}
@@ -210,6 +222,20 @@ func (a *app) cmdSigningSetup(args []string) error {
 		bundleCreated = true
 	}
 
+	enabledCaps, skippedCaps, err := ensureBundleCapabilities(ctx, client, bundle.ID, cfg, progress)
+	if err != nil {
+		return err
+	}
+
+	entitlementsPath := ""
+	if cfg.Capabilities.Enabled() {
+		progress("Writing %s...", entitlements.RelPath(cfg.AppName))
+		entitlementsPath, err = entitlements.Sync(a.g.Dir, cfg)
+		if err != nil {
+			return err
+		}
+	}
+
 	profileName := fmt.Sprintf("zeromac %s AppStore %s", cfg.BundleID, time.Now().UTC().Format("20060102-150405"))
 	progress("Creating App Store provisioning profile...")
 	profile, err := client.CreateAppStoreProfile(ctx, profileName, bundle.ID, cert.ID)
@@ -252,6 +278,11 @@ func (a *app) cmdSigningSetup(args []string) error {
 		"files":       map[string]string{"private_key": keyFile, "csr": csrFile, "certificate": certFile, "p12": p12File, "p12_password": pwFile, "profile": profFile},
 		"repo":        repo, "secrets_uploaded": uploaded,
 	}
+	if cfg.Capabilities.Enabled() {
+		res["capabilities_enabled"] = enabledCaps
+		res["capabilities_already_enabled"] = skippedCaps
+		res["entitlements_path"] = entitlementsPath
+	}
 	if a.g.JSON {
 		a.emit(res)
 		return nil
@@ -261,6 +292,15 @@ func (a *app) cmdSigningSetup(args []string) error {
 	fmt.Fprintf(a.stdout, "  profile     %s\n", profile.Name)
 	if bundleCreated {
 		fmt.Fprintf(a.stdout, "  bundle ID   registered\n")
+	}
+	if len(enabledCaps) > 0 {
+		fmt.Fprintf(a.stdout, "  capabilities enabled: %s\n", strings.Join(enabledCaps, ", "))
+	}
+	if len(skippedCaps) > 0 {
+		fmt.Fprintf(a.stdout, "  capabilities already enabled: %s\n", strings.Join(skippedCaps, ", "))
+	}
+	if entitlementsPath != "" {
+		fmt.Fprintf(a.stdout, "  entitlements %s\n", entitlementsPath)
 	}
 	fmt.Fprintf(a.stdout, "  local files %s\n", out)
 	if len(uploaded) > 0 {
@@ -276,4 +316,39 @@ func writePrivate(path string, data []byte) error {
 		return err
 	}
 	return os.Chmod(path, 0o600)
+}
+
+// ensureBundleCapabilities enables every configured capability on the bundle ID.
+// Capabilities already present are skipped. No-op when none are configured.
+func ensureBundleCapabilities(ctx context.Context, client *asc.Client, bundleResourceID string, cfg *config.Config, progress func(string, ...any)) (enabled, skipped []string, err error) {
+	want := cfg.Capabilities.Types()
+	if len(want) == 0 {
+		return []string{}, []string{}, nil
+	}
+	progress("Checking bundle ID capabilities...")
+	haveList, err := client.ListBundleIDCapabilities(ctx, bundleResourceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	have := map[string]bool{}
+	for _, c := range haveList {
+		have[c.CapabilityType] = true
+	}
+	for _, capType := range want {
+		if have[capType] {
+			progress("Capability %s already enabled", capType)
+			skipped = append(skipped, capType)
+			continue
+		}
+		progress("Enabling bundle ID capability %s...", capType)
+		var settings []asc.CapabilitySetting
+		if capType == asc.CapabilityICloud {
+			settings = asc.ICloudCloudKitSettings()
+		}
+		if _, err := client.EnableBundleIDCapability(ctx, bundleResourceID, capType, settings); err != nil {
+			return enabled, skipped, err
+		}
+		enabled = append(enabled, capType)
+	}
+	return enabled, skipped, nil
 }

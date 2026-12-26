@@ -260,6 +260,89 @@ func (c *Client) CreateBundleID(ctx context.Context, name, identifier string) (*
 	return b, nil
 }
 
+// CapabilityType values accepted by POST /v1/bundleIdCapabilities.
+const (
+	CapabilityPushNotifications = "PUSH_NOTIFICATIONS"
+	CapabilitySignInWithApple   = "APPLE_ID_AUTH"
+	CapabilityAppGroups         = "APP_GROUPS"
+	CapabilityICloud            = "ICLOUD"
+	CapabilityAssociatedDomains = "ASSOCIATED_DOMAINS"
+)
+
+// ICloudCloudKitSettings is the ICLOUD capability setting that selects the
+// CloudKit-compatible (Xcode 6+) iCloud version, as documented by Apple.
+func ICloudCloudKitSettings() []CapabilitySetting {
+	return []CapabilitySetting{{
+		Key:     "ICLOUD_VERSION",
+		Options: []CapabilityOption{{Key: "XCODE_6", Enabled: true}},
+	}}
+}
+
+// CapabilitySetting is a Bundle ID capability setting (for example ICLOUD_VERSION).
+type CapabilitySetting struct {
+	Key     string             `json:"key"`
+	Options []CapabilityOption `json:"options,omitempty"`
+}
+
+// CapabilityOption is one choice within a CapabilitySetting.
+type CapabilityOption struct {
+	Key     string `json:"key"`
+	Enabled bool   `json:"enabled,omitempty"`
+}
+
+// BundleIDCapability is an enabled capability on a bundle ID.
+type BundleIDCapability struct {
+	ID             string
+	CapabilityType string `json:"capabilityType"`
+}
+
+// ListBundleIDCapabilities returns the capabilities currently enabled on a
+// bundle ID resource (GET /v1/bundleIds/{id}/bundleIdCapabilities).
+func (c *Client) ListBundleIDCapabilities(ctx context.Context, bundleID string) ([]BundleIDCapability, error) {
+	q := url.Values{}
+	q.Set("limit", "200")
+	q.Set("fields[bundleIdCapabilities]", "capabilityType,settings")
+	path := "/v1/bundleIds/" + url.PathEscape(bundleID) + "/bundleIdCapabilities?" + q.Encode()
+	var doc listDoc
+	if err := c.do(ctx, http.MethodGet, path, nil, &doc); err != nil {
+		return nil, err
+	}
+	out := make([]BundleIDCapability, 0, len(doc.Data))
+	for _, r := range doc.Data {
+		cap := BundleIDCapability{ID: r.ID}
+		if err := json.Unmarshal(r.Attributes, &cap); err != nil {
+			return nil, err
+		}
+		out = append(out, cap)
+	}
+	return out, nil
+}
+
+// EnableBundleIDCapability enables capabilityType on a bundle ID resource
+// (POST /v1/bundleIdCapabilities). settings may be nil.
+func (c *Client) EnableBundleIDCapability(ctx context.Context, bundleID, capabilityType string, settings []CapabilitySetting) (*BundleIDCapability, error) {
+	attrs := map[string]any{"capabilityType": capabilityType}
+	if len(settings) > 0 {
+		attrs["settings"] = settings
+	}
+	body := map[string]any{"data": map[string]any{
+		"type":       "bundleIdCapabilities",
+		"attributes": attrs,
+		"relationships": map[string]any{
+			"bundleId": map[string]any{"data": map[string]any{"type": "bundleIds", "id": bundleID}},
+		},
+	}}
+	var doc singleDoc
+	if err := c.do(ctx, http.MethodPost, "/v1/bundleIdCapabilities", body, &doc); err != nil {
+		return nil, err
+	}
+	cap := &BundleIDCapability{ID: doc.Data.ID}
+	if err := json.Unmarshal(doc.Data.Attributes, cap); err != nil {
+		return nil, err
+	}
+	return cap, nil
+}
+
 // Profile is a provisioning profile resource.
 type Profile struct {
 	ID             string

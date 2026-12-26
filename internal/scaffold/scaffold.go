@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/Mrgon134/zeromac/internal/config"
+	"github.com/Mrgon134/zeromac/internal/entitlements"
 	"gopkg.in/yaml.v3"
 )
 
@@ -93,6 +94,9 @@ func Generate(opts Options) (*Result, error) {
 		if old.MacOSRunner != "" {
 			cfg.MacOSRunner = old.MacOSRunner
 		}
+		if old.Capabilities.Enabled() {
+			cfg.Capabilities = old.Capabilities
+		}
 	}
 
 	icon, err := AppIconPNG()
@@ -116,6 +120,10 @@ func Generate(opts Options) (*Result, error) {
 		{config.FileName, append([]byte("# zeromac project configuration. Safe to commit (contains no secrets).\n"), cfgYAML...), 0o644},
 		{cfg.WorkflowFile, []byte(workflowYML(cfg)), 0o644},
 		{".gitignore", []byte(gitignore), 0o644},
+	}
+	if cfg.Capabilities.Enabled() {
+		plist, _ := entitlements.Generate(cfg.Capabilities)
+		files = append(files, file{entitlements.RelPath(app), plist, 0o644})
 	}
 
 	// Refuse to clobber unrelated pre-existing files unless --force.
@@ -330,7 +338,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        DEVELOPMENT_TEAM: "%[4]s"
+        DEVELOPMENT_TEAM: "%[4]s"%[5]s
       configs:
         Debug:
           CODE_SIGN_STYLE: Automatic
@@ -350,7 +358,14 @@ schemes:
       config: Debug
     archive:
       config: Release
-`, c.AppName, c.BundleID, c.MinIOS, c.TeamID)
+`, c.AppName, c.BundleID, c.MinIOS, c.TeamID, entitlementsSetting(c))
+}
+
+func entitlementsSetting(c *config.Config) string {
+	if c == nil || !c.Capabilities.Enabled() {
+		return ""
+	}
+	return "\n        CODE_SIGN_ENTITLEMENTS: " + entitlements.RelPath(c.AppName)
 }
 
 func workflowYML(c *config.Config) string {

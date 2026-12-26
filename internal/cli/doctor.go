@@ -11,6 +11,7 @@ import (
 
 	"github.com/Mrgon134/zeromac/internal/asc"
 	"github.com/Mrgon134/zeromac/internal/config"
+	"github.com/Mrgon134/zeromac/internal/entitlements"
 	"github.com/Mrgon134/zeromac/internal/gh"
 	"github.com/Mrgon134/zeromac/internal/project"
 	"gopkg.in/yaml.v3"
@@ -57,6 +58,15 @@ func (a *app) cmdDoctor(args []string) error {
 			add("project.yml", "warn", "valid YAML but no targets section")
 		} else {
 			add("project.yml", "pass", "XcodeGen spec found")
+		}
+	}
+
+	if cfg != nil && cfg.Capabilities.Enabled() {
+		rel := entitlements.RelPath(cfg.AppName)
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			add("entitlements", "warn", rel+" missing (capabilities are set in zeromac.yml; run: zeromac signing setup)")
+		} else {
+			add("entitlements", "pass", rel)
 		}
 	}
 

@@ -23,22 +23,45 @@ const DefaultRunner = "macos-15"
 
 // Config mirrors zeromac.yml.
 type Config struct {
-	AppName      string `yaml:"app_name" json:"app_name"`
-	BundleID     string `yaml:"bundle_id" json:"bundle_id"`
-	Scheme       string `yaml:"scheme" json:"scheme"`
-	MinIOS       string `yaml:"min_ios" json:"min_ios"`
-	TeamID       string `yaml:"team_id" json:"team_id"`
-	GitHubRepo   string `yaml:"github_repo" json:"github_repo"`
-	MacOSRunner  string `yaml:"macos_runner" json:"macos_runner"`
-	WorkflowFile string `yaml:"workflow_file" json:"workflow_file"`
+	AppName      string        `yaml:"app_name" json:"app_name"`
+	BundleID     string        `yaml:"bundle_id" json:"bundle_id"`
+	Scheme       string        `yaml:"scheme" json:"scheme"`
+	MinIOS       string        `yaml:"min_ios" json:"min_ios"`
+	TeamID       string        `yaml:"team_id" json:"team_id"`
+	GitHubRepo   string        `yaml:"github_repo" json:"github_repo"`
+	MacOSRunner  string        `yaml:"macos_runner" json:"macos_runner"`
+	WorkflowFile string        `yaml:"workflow_file" json:"workflow_file"`
+	Capabilities *Capabilities `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
 }
 
+// Capabilities is the optional capabilities block in zeromac.yml.
+// A nil pointer or a block with every field unset is treated as "no capabilities".
+type Capabilities struct {
+	PushNotifications bool     `yaml:"push_notifications,omitempty" json:"push_notifications,omitempty"`
+	SignInWithApple   bool     `yaml:"sign_in_with_apple,omitempty" json:"sign_in_with_apple,omitempty"`
+	AppGroups         []string `yaml:"app_groups,omitempty" json:"app_groups,omitempty"`
+	ICloudContainers  []string `yaml:"icloud_containers,omitempty" json:"icloud_containers,omitempty"`
+	AssociatedDomains []string `yaml:"associated_domains,omitempty" json:"associated_domains,omitempty"`
+}
+
+// App Store Connect CapabilityType values enabled by the capabilities block.
+const (
+	CapabilityPushNotifications = "PUSH_NOTIFICATIONS"
+	CapabilitySignInWithApple   = "APPLE_ID_AUTH"
+	CapabilityAppGroups         = "APP_GROUPS"
+	CapabilityICloud            = "ICLOUD"
+	CapabilityAssociatedDomains = "ASSOCIATED_DOMAINS"
+)
+
 var (
-	bundleIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9][A-Za-z0-9-]*)+$`)
-	minIOSRe   = regexp.MustCompile(`^\d+(\.\d+){0,2}$`)
-	teamIDRe   = regexp.MustCompile(`^[A-Z0-9]{10}$`)
-	appNameRe  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
-	repoRe     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	bundleIDRe         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9][A-Za-z0-9-]*)+$`)
+	minIOSRe           = regexp.MustCompile(`^\d+(\.\d+){0,2}$`)
+	teamIDRe           = regexp.MustCompile(`^[A-Z0-9]{10}$`)
+	appNameRe          = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+	repoRe             = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	appGroupRe         = regexp.MustCompile(`^group\.[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9][A-Za-z0-9-]*)+$`)
+	iCloudContainerRe  = regexp.MustCompile(`^iCloud\.[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9][A-Za-z0-9-]*)+$`)
+	associatedDomainRe = regexp.MustCompile(`^[a-z][a-z0-9-]*:(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$`)
 )
 
 // ValidateAppName checks that name is a valid Swift type identifier base.
@@ -145,7 +168,79 @@ func (c *Config) Validate() error {
 	if err := ValidateTeamID(c.TeamID); err != nil {
 		return err
 	}
-	return ValidateRepo(c.GitHubRepo)
+	if err := ValidateRepo(c.GitHubRepo); err != nil {
+		return err
+	}
+	return c.Capabilities.Validate()
+}
+
+// Enabled reports whether any capability is configured.
+func (c *Capabilities) Enabled() bool {
+	if c == nil {
+		return false
+	}
+	return c.PushNotifications || c.SignInWithApple || len(c.AppGroups) > 0 || len(c.ICloudContainers) > 0 || len(c.AssociatedDomains) > 0
+}
+
+// Types returns the App Store Connect CapabilityType values that must be enabled,
+// in a stable order.
+func (c *Capabilities) Types() []string {
+	if !c.Enabled() {
+		return nil
+	}
+	var out []string
+	if c.PushNotifications {
+		out = append(out, CapabilityPushNotifications)
+	}
+	if c.SignInWithApple {
+		out = append(out, CapabilitySignInWithApple)
+	}
+	if len(c.AppGroups) > 0 {
+		out = append(out, CapabilityAppGroups)
+	}
+	if len(c.ICloudContainers) > 0 {
+		out = append(out, CapabilityICloud)
+	}
+	if len(c.AssociatedDomains) > 0 {
+		out = append(out, CapabilityAssociatedDomains)
+	}
+	return out
+}
+
+// EntitlementsRelPath is the project-relative entitlements file for appName.
+func EntitlementsRelPath(appName string) string {
+	return appName + "/" + appName + ".entitlements"
+}
+
+// Validate checks capability identifiers. A nil receiver is valid.
+func (c *Capabilities) Validate() error {
+	if c == nil {
+		return nil
+	}
+	if err := validateIDList("app_groups", c.AppGroups, appGroupRe, `expected an identifier starting with "group." in reverse-DNS form like group.com.example.app`); err != nil {
+		return err
+	}
+	if err := validateIDList("icloud_containers", c.ICloudContainers, iCloudContainerRe, `expected an identifier starting with "iCloud." in reverse-DNS form like iCloud.com.example.app`); err != nil {
+		return err
+	}
+	return validateIDList("associated_domains", c.AssociatedDomains, associatedDomainRe, `expected service:domain form like applinks:example.com`)
+}
+
+func validateIDList(field string, values []string, re *regexp.Regexp, hint string) error {
+	seen := map[string]bool{}
+	for _, v := range values {
+		if v == "" {
+			return fmt.Errorf("invalid %s entry: empty value; %s", field, hint)
+		}
+		if !re.MatchString(v) {
+			return fmt.Errorf("invalid %s entry %q: %s", field, v, hint)
+		}
+		if seen[v] {
+			return fmt.Errorf("invalid %s entry %q: duplicate", field, v)
+		}
+		seen[v] = true
+	}
+	return nil
 }
 
 // Save writes the config as YAML.
