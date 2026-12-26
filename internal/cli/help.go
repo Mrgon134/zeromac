@@ -15,6 +15,7 @@ Commands:
   init <AppName>     Scaffold a SwiftUI iOS project, XcodeGen spec and GitHub Actions workflow
   doctor             Check project, git, GitHub auth, and App Store Connect credentials
   signing setup      Create an iOS distribution certificate, App Store profile and GitHub secrets
+                     (enables optional capabilities from zeromac.yml and writes .entitlements)
   build              Compile the app on a GitHub Actions macOS runner and report diagnostics
   ship               Archive, sign and upload the app to App Store Connect / TestFlight
   parse-log [file|-] Parse Swift/xcodebuild diagnostics from a log file or stdin
@@ -58,6 +59,7 @@ Checks zeromac.yml, project.yml, the workflow file, git and the GitHub remote,
 GitHub authentication (GITHUB_TOKEN, GH_TOKEN or "gh auth token"), App Store
 Connect credentials (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_PATH), and, when a
 token is available, whether the six required Actions secrets exist.
+When capabilities are set in zeromac.yml, warns if the .entitlements file is missing.
 
 Exit code is 1 if any check fails.
 `,
@@ -68,12 +70,16 @@ Creates signing assets without Keychain or OpenSSL, using native Go crypto:
   2. Creates an IOS_DISTRIBUTION certificate via the App Store Connect API
   3. Bundles key + certificate into a password-protected .p12
   4. Looks up or registers the bundle ID
-  5. Creates an IOS_APP_STORE provisioning profile
-  6. Uploads ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID, IOS_DIST_P12_BASE64,
+  5. Enables any capabilities listed in zeromac.yml on that bundle ID
+     (POST /v1/bundleIdCapabilities) and writes <AppName>/<AppName>.entitlements
+  6. Creates an IOS_APP_STORE provisioning profile
+  7. Uploads ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID, IOS_DIST_P12_BASE64,
      IOS_DIST_P12_PASSWORD and IOS_PROVISION_PROFILE_BASE64 as encrypted
      GitHub Actions secrets
 
 Local copies are written to --out-dir (default .zeromac/signing, gitignored).
+--dry-run previews capability and entitlements changes without writing the
+.entitlements file or calling App Store Connect.
 
 Flags:
   --key-id <id>         App Store Connect API key ID (or ASC_KEY_ID)

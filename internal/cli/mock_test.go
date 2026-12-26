@@ -25,16 +25,21 @@ import (
 
 // mockASC emulates the App Store Connect API endpoints zeromac uses.
 type mockASC struct {
-	mu            sync.Mutex
-	authSeen      []string
-	csrPEM        string
-	certDER       []byte
-	bundleExists  bool
-	profileBody   map[string]any
-	builds        []map[string]any
-	buildCalls    int
-	profileBytes  []byte
-	createdBundle bool
+	mu             sync.Mutex
+	authSeen       []string
+	csrPEM         string
+	certDER        []byte
+	bundleExists   bool
+	profileBody    map[string]any
+	builds         []map[string]any
+	buildCalls     int
+	profileBytes   []byte
+	createdBundle  bool
+	capabilities   []string
+	capPosts       []map[string]any
+	capListCalls   int
+	capEnableCalls int
+	requestOrder   []string
 }
 
 func (m *mockASC) handler(t *testing.T) http.Handler {
@@ -48,6 +53,7 @@ func (m *mockASC) handler(t *testing.T) http.Handler {
 			return
 		}
 		m.authSeen = append(m.authSeen, auth)
+		m.requestOrder = append(m.requestOrder, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == "POST" && r.URL.Path == "/v1/certificates":
@@ -93,6 +99,60 @@ func (m *mockASC) handler(t *testing.T) http.Handler {
 			m.bundleExists = true
 			w.WriteHeader(201)
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"type": "bundleIds", "id": "BID1", "attributes": map[string]any{"identifier": "com.example.demo"}}})
+		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/bundleIds/") && strings.HasSuffix(r.URL.Path, "/bundleIdCapabilities"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/bundleIds/"), "/bundleIdCapabilities")
+			if id != "BID1" {
+				t.Errorf("capabilities list bundle id = %q", id)
+			}
+			m.capListCalls++
+			data := []any{}
+			for i, capType := range m.capabilities {
+				data = append(data, map[string]any{"type": "bundleIdCapabilities", "id": fmt.Sprintf("CAP%d", i+1), "attributes": map[string]any{"capabilityType": capType}})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		case r.Method == "POST" && r.URL.Path == "/v1/bundleIdCapabilities":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			m.capPosts = append(m.capPosts, body)
+			m.capEnableCalls++
+			data, _ := body["data"].(map[string]any)
+			attrs, _ := data["attributes"].(map[string]any)
+			capType, _ := attrs["capabilityType"].(string)
+			if capType == "" {
+				t.Errorf("capability POST missing capabilityType: %v", body)
+			}
+			rels, _ := data["relationships"].(map[string]any)
+			bundleRel, _ := rels["bundleId"].(map[string]any)
+			bundleData, _ := bundleRel["data"].(map[string]any)
+			if bundleData["id"] != "BID1" {
+				t.Errorf("capability POST bundleId = %v", bundleData)
+			}
+			if capType == "ICLOUD" {
+				settings, _ := attrs["settings"].([]any)
+				if len(settings) == 0 {
+					t.Errorf("ICLOUD capability POST missing settings: %v", attrs)
+				} else {
+					s0, _ := settings[0].(map[string]any)
+					if s0["key"] != "ICLOUD_VERSION" {
+						t.Errorf("ICLOUD setting key = %v", s0["key"])
+					}
+				}
+			}
+			already := false
+			for _, existing := range m.capabilities {
+				if existing == capType {
+					already = true
+					break
+				}
+			}
+			if already {
+				w.WriteHeader(409)
+				fmt.Fprint(w, `{"errors":[{"title":"conflict","detail":"capability already enabled"}]}`)
+				return
+			}
+			m.capabilities = append(m.capabilities, capType)
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"type": "bundleIdCapabilities", "id": "NEWCAP", "attributes": map[string]any{"capabilityType": capType}}})
 		case r.Method == "POST" && r.URL.Path == "/v1/profiles":
 			_ = json.NewDecoder(r.Body).Decode(&m.profileBody)
 			m.profileBytes = []byte("mock-mobileprovision-cms-bytes")

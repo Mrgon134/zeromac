@@ -145,12 +145,41 @@ Checks zeromac.yml, project.yml, the workflow file, git and the GitHub origin re
 3. Creates an IOS_DISTRIBUTION certificate (POST /v1/certificates).
 4. Bundles the key and certificate into a password-protected .p12 using the legacy RC2/3DES PKCS#12 encoding.
 5. Finds the bundle ID (GET /v1/bundleIds?filter[identifier]=..., matched exactly) or registers it (POST /v1/bundleIds).
-6. Creates an IOS_APP_STORE provisioning profile (POST /v1/profiles).
-7. Encrypts and uploads ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID, IOS_DIST_P12_BASE64, IOS_DIST_P12_PASSWORD and IOS_PROVISION_PROFILE_BASE64 to the repository's Actions secrets.
+6. If `capabilities` is set in zeromac.yml, lists bundle ID capabilities (GET /v1/bundleIds/{id}/bundleIdCapabilities), enables any that are missing (POST /v1/bundleIdCapabilities), and writes `<AppName>/<AppName>.entitlements`.
+7. Creates an IOS_APP_STORE provisioning profile (POST /v1/profiles).
+8. Encrypts and uploads ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID, IOS_DIST_P12_BASE64, IOS_DIST_P12_PASSWORD and IOS_PROVISION_PROFILE_BASE64 to the repository's Actions secrets.
 
 Flags fall back to the ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8_PATH environment variables. Local copies are written to .zeromac/signing with private files set to mode 0600. GitHub access is checked before any certificate is created, so a bad token does not use up a distribution certificate slot.
 
---dry-run generates the key and CSR, signs and verifies a JWT locally, and makes no App Store Connect or GitHub calls.
+--dry-run generates the key and CSR, signs and verifies a JWT locally, and makes no App Store Connect or GitHub calls. When capabilities are configured it also previews the entitlements file without writing it.
+
+## Capabilities & Entitlements
+
+Capabilities are optional. Existing projects with no `capabilities` block behave exactly as before.
+
+Add a `capabilities` block to `zeromac.yml` when the app needs Apple capabilities:
+
+```yaml
+app_name: MyApp
+bundle_id: com.yourname.myapp
+capabilities:
+  push_notifications: true          # PUSH_NOTIFICATIONS
+  sign_in_with_apple: true          # APPLE_ID_AUTH
+  app_groups:
+    - group.com.yourname.myapp      # APP_GROUPS
+  icloud_containers:
+    - iCloud.com.yourname.myapp     # ICLOUD (CloudKit)
+  associated_domains:
+    - applinks:example.com          # ASSOCIATED_DOMAINS
+```
+
+`zeromac signing setup` then enables each configured capability on the bundle ID (skipping ones already present) **before** creating the App Store profile, writes `MyApp/MyApp.entitlements`, and sets `CODE_SIGN_ENTITLEMENTS` in `project.yml`. `zeromac doctor` warns if capabilities are configured but the `.entitlements` file is missing. `--dry-run` prints the planned capability types and entitlements preview and does not write the file.
+
+For `ICLOUD`, zeromac sends Apple's documented `ICLOUD_VERSION` setting with option `XCODE_6` (CloudKit-compatible).
+
+**Apple Developer Portal caveat:** the public App Store Connect REST API can turn `APP_GROUPS` and `ICLOUD` on for a bundle ID, but it does **not** expose endpoints to create App Group or iCloud container IDs or to assign those IDs to the bundle ID. If `group.…` or `iCloud.…` identifiers are not already registered and linked to the App ID, finish that step in [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list) before shipping. A provisioning profile captures entitlements at creation time, so rerun `zeromac signing setup` after changing capabilities or portal assignments.
+
+Live Apple Developer end-to-end validation of capability enablement is still mock-tested, like the rest of signing setup.
 
 ### zeromac build [--ref main] [--repo owner/repo] [--no-wait] [--timeout 15m]
 
@@ -203,6 +232,7 @@ Every command supports --json. Errors are reported as {"ok": false, "error": "..
 - `--build-number` must be one to three period-separated integers, and the value must be higher than any build already uploaded for that version.
 - Private GitHub repositories get a macOS runner minute multiplier, and public repositories get macOS minutes under GitHub's current Actions pricing. Check GitHub's billing docs.
 - Environment overrides ZEROMAC_ASC_BASE_URL, ZEROMAC_GITHUB_API_URL and ZEROMAC_POLL_INTERVAL exist for testing.
+- App Group and iCloud container identifiers must be registered and linked to the bundle ID in the Apple Developer Portal; the public App Store Connect API can enable the `APP_GROUPS` and `ICLOUD` capabilities but cannot create or assign those container IDs.
 
 ## Roadmap
 
